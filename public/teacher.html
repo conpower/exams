@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exam control</title>
+<style>
+:root{--paper:#fdfcf8;--ink:#1d2433;--line:#d9d6cc;--blue:#2b4a8b;--warn:#a4410f}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 -apple-system,system-ui,"Segoe UI",sans-serif}
+.wrap{max-width:62rem;margin:0 auto;padding:1.5rem 1.25rem 4rem}
+h1{font-size:1.4rem;margin:0 0 1rem}h2{font-size:1.05rem;margin:2rem 0 .6rem}
+label{display:block;font-weight:600;margin:.7rem 0 .2rem}
+input,select,textarea{width:100%;padding:.55rem;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+button{font:inherit;font-weight:600;padding:.55rem 1rem;border:0;border-radius:6px;background:var(--blue);color:#fff;cursor:pointer;margin:.6rem .4rem 0 0}
+button.alt{background:#fff;color:var(--ink);border:1px solid var(--line)}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.8rem}
+table{width:100%;border-collapse:collapse;margin-top:.6rem}th,td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--line)}
+td small{color:#5b6170}.flag{color:var(--warn);font-weight:600}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+</style></head><body><div class="wrap">
+<h1>Exam control</h1>
+<label for="key">Admin key</label><input id="key" type="password" autocomplete="off">
+<button id="go">Unlock</button>
+<div id="app" hidden>
+<h2>Exams</h2>
+<label for="ex">Choose an exam</label><select id="ex"></select>
+<h2>New exam</h2>
+<label for="t">Title</label><input id="t" placeholder="Third Year Essay, Dec 2026">
+<div class="row"><div><label for="o">Opens</label><input id="o" type="datetime-local"></div><div><label for="c">Closes</label><input id="c" type="datetime-local"></div>
+<div><label for="ac">Accent buttons</label><select id="ac"><option value="">None</option><option value="áéíóúÁÉÍÓÚ">Irish (fadas)</option><option value="àâçéèêëîïôùûüÿœÀÂÇÉÈÊËÎÏÔÙÛÜŸŒ">French</option><option value="áéíóúüñÁÉÍÓÚÜÑ¿¡">Spanish</option><option value="äöüßÄÖÜ">German</option></select></div></div>
+<button id="mk">Create exam</button>
+<h2>Add students</h2>
+<label for="nm">One name per line</label><textarea id="nm" rows="5"></textarea>
+<button id="ad">Add students and make links</button>
+<h2>Students</h2>
+<button class="alt" id="rf">Refresh</button><button class="alt" id="cp">Copy all links</button><button id="pr">Print all scripts</button>
+<table><thead><tr><th>Name</th><th>Status</th><th>Words</th><th>Pastes / switches</th><th>Last save</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+</div></div>
+<script>
+const $=i=>document.getElementById(i);let K=sessionStorage.getItem('k')||'',timer,list=[];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api=async(p,b)=>{const r=await fetch('/api/admin/'+p,{method:b?'POST':'GET',headers:{'x-admin-key':K,'content-type':'application/json'},body:b?JSON.stringify(b):undefined});if(r.status===401){alert('That admin key is not right.');throw 0}return r.json()};
+const url=t=>location.origin+'/e/'+t,sel=()=>$('ex').value;
+async function unlock(){K=$('key').value||K;sessionStorage.setItem('k',K);await exams();$('app').hidden=false;clearInterval(timer);timer=setInterval(load,10000)}
+async function exams(){const e=await api('exams');$('ex').innerHTML=e.map(x=>`<option value="${x.id}">${esc(x.title)}</option>`).join('');load()}
+async function load(){if(!sel())return;list=await api('students?exam='+sel());
+  $('rows').innerHTML=list.map(s=>`<tr><td>${esc(s.name)}<br><small>${esc(url(s.token))}</small></td><td>${esc(s.status)}</td><td>${s.words}</td><td class="${s.pastes||s.blurs>2?'flag':''}">${s.pastes} / ${s.blurs}</td><td>${s.updated_at?new Date(s.updated_at).toLocaleTimeString():''}</td><td><button class="alt" data-r="${s.id}">Reopen 15 min</button></td></tr>`).join('')}
+$('rows').onclick=async e=>{const id=e.target.dataset.r;if(id&&confirm('Give this student 15 more minutes?')){await api('reopen/'+id,{});load()}};
+$('go').onclick=()=>unlock().catch(()=>{});if(K){$('key').value=K;unlock().catch(()=>{})}
+$('ex').onchange=load;$('rf').onclick=load;
+$('mk').onclick=async()=>{const o=new Date($('o').value).getTime(),c=new Date($('c').value).getTime();
+  if(!$('t').value||!o||!c||c<=o){alert('Add a title, and make sure the close time is after the open time.');return}
+  await api('exams',{title:$('t').value,opens:o,closes:c,accents:$('ac').value});await exams()};
+$('ad').onclick=async()=>{const names=$('nm').value.split('\n').map(s=>s.trim()).filter(Boolean);if(!names.length||!sel())return;
+  await api('students',{exam:+sel(),names});$('nm').value='';load()};
+$('cp').onclick=()=>{navigator.clipboard.writeText(list.map(s=>s.name+'\t'+url(s.token)).join('\n'));$('cp').textContent='Copied'};
+$('pr').onclick=async()=>{const s=await api('scripts?exam='+sel()),w=window.open('','_blank');
+  w.document.write('<title>Scripts</title><style>body{font:12pt/1.6 Georgia,serif;margin:0}section{padding:2cm;page-break-after:always}h1{font:600 14pt sans-serif;margin:0}p.m{font:10pt sans-serif;color:#555;border-bottom:1px solid #999;padding-bottom:6pt}div{white-space:pre-wrap}</style>'+
+  s.map(x=>`<section><h1>${esc(x.name)}</h1><p class="m">${x.words} words, ${esc(x.status)}, last saved ${x.updated_at?new Date(x.updated_at).toLocaleString():'never'}. Paste attempts ${x.pastes}, page switches ${x.blurs}.</p><div>${esc(x.content)}</div></section>`).join(''));
+  w.document.close()};
+</script></body></html>

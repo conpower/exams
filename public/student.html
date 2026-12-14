@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Exam</title>
+<style>
+:root{--paper:#fdfcf8;--ink:#1d2433;--line:#d9d6cc;--blue:#2b4a8b;--warn:#a4410f}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font:16px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;gap:1rem;align-items:baseline;justify-content:space-between;padding:.75rem 1.25rem;border-bottom:1px solid var(--line)}
+h1{font-size:1.05rem;margin:0}.who{color:#5b6170}
+#clock{font-variant-numeric:tabular-nums;font-weight:600}#clock.low{color:var(--warn)}
+#tools{display:flex;flex-wrap:wrap;gap:.4rem;padding:.5rem 1.25rem;border-bottom:1px solid var(--line)}
+#tools button{min-width:2.4rem;height:2.4rem;font:1.1rem Georgia,serif;background:#fff;border:1px solid var(--line);border-radius:6px}
+#tools:empty{display:none}
+main{flex:1;display:flex;min-height:0}
+#ed{flex:1;width:100%;border:0;resize:none;outline:0;padding:1.25rem max(1.25rem,calc((100% - 46rem)/2));font:1.2rem/1.65 Georgia,"Times New Roman",serif;background:var(--paper);color:var(--ink)}
+footer{display:flex;gap:1rem;align-items:center;justify-content:space-between;padding:.6rem 1.25rem;border-top:1px solid var(--line)}
+#st{color:#5b6170;font-size:.9rem}#st.bad{color:var(--warn)}
+#sub{font:600 1rem inherit;background:var(--blue);color:#fff;border:0;border-radius:8px;padding:.7rem 1.4rem}
+#sub.sure{background:var(--warn)}
+#msg{margin:auto;text-align:center;max-width:28rem;padding:2rem;font-size:1.2rem}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+</style></head><body>
+<header><div><h1 id="title">Exam</h1><div class="who" id="who"></div></div><div id="clock"></div></header>
+<div id="tools"></div>
+<main><textarea id="ed" hidden spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" aria-label="Your answer"></textarea><div id="msg">Loading…</div></main>
+<footer id="foot" hidden><span id="st">Not saved yet</span><span id="wc">0 words</span><button id="sub">Submit</button></footer>
+<script>
+const T=location.pathname.split('/')[2],$=i=>document.getElementById(i),ed=$('ed'),LK='exam_'+T;
+let off=0,ex,started=false,dirty=false,done=false,pastes=0,blurs=0,sure;
+const api=(a,b)=>fetch('/api/'+a+'/'+T,b?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{}).then(r=>r.json());
+const now=()=>Date.now()+off,fmt=ms=>{ms=Math.max(0,ms);const s=Math.ceil(ms/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(s%60).padStart(2,'0')};
+const wc=()=>{const n=(ed.value.trim().match(/\S+/g)||[]).length;$('wc').textContent=n+(n===1?' word':' words')};
+function stat(t,bad){$('st').textContent=t;$('st').className=bad?'bad':''}
+function finish(t){done=true;ed.hidden=true;$('foot').hidden=true;$('tools').hidden=true;$('msg').hidden=false;$('msg').textContent=t}
+async function init(){
+  try{ex=await api('exam')}catch(e){$('msg').textContent='Cannot reach the exam server. Check the Wi-Fi and reload.';return}
+  if(ex.error){$('msg').textContent='This link is not valid. Ask your teacher.';return}
+  off=ex.now-Date.now();$('title').textContent=ex.title;$('who').textContent=ex.name;
+  if(ex.status==='submitted'){finish('Your answer is submitted. You can close this page.');return}
+  setInterval(tick,500);tick();
+}
+function start(){
+  started=true;let c=ex.content||'';
+  try{const l=JSON.parse(localStorage.getItem(LK)||'null');if(l&&l.ts>ex.updated&&l.c.length>c.length)c=l.c}catch(e){}
+  ed.value=c;ed.hidden=false;$('msg').hidden=true;$('foot').hidden=false;wc();ed.focus();
+  for(const ch of ex.accents||''){const b=document.createElement('button');b.textContent=ch;b.type='button';
+    b.onmousedown=b.ontouchstart=e=>e.preventDefault();
+    b.onclick=()=>{ed.setRangeText(ch,ed.selectionStart,ed.selectionEnd,'end');ed.focus();ed.dispatchEvent(new Event('input'))};$('tools').appendChild(b)}
+  setInterval(save,5000);
+}
+function tick(){
+  if(done)return;const n=now();
+  if(n<ex.opens){$('msg').textContent='The exam opens in '+fmt(ex.opens-n);$('clock').textContent='';return}
+  if(!started)start();
+  const left=ex.closes-n;$('clock').textContent=fmt(left)+' left';$('clock').className=left<300000?'low':'';
+  if(left<=0)submit(true);
+}
+async function save(){
+  if(!dirty||done)return;const c=ed.value;
+  try{const r=await api('save',{content:c,pastes,blurs});
+    if(r.error==='closed'){finish('This exam is closed.');return}
+    if(r.ok){if(ed.value===c)dirty=false;stat('Saved '+new Date().toLocaleTimeString())}}
+  catch(e){stat('Offline. Your work is kept on this iPad and will save when the Wi-Fi returns.',true)}
+}
+async function submit(auto){
+  if(done)return;done=true;ed.readOnly=true;
+  for(let i=0;i<5;i++){try{const r=await api('submit',{content:ed.value,pastes,blurs});if(r.ok||r.error==='closed'){finish('Your answer is submitted. You can close this page.');return}}catch(e){}
+    await new Promise(r=>setTimeout(r,2000))}
+  done=false;ed.readOnly=false;stat('Could not submit. Check the Wi-Fi and tap Submit again.',true);
+}
+$('sub').onclick=()=>{if(!sure){sure=true;$('sub').textContent='Tap again to submit';$('sub').className='sure';setTimeout(()=>{sure=false;$('sub').textContent='Submit';$('sub').className=''},4000)}else submit()};
+ed.addEventListener('input',()=>{dirty=true;wc();try{localStorage.setItem(LK,JSON.stringify({ts:now(),c:ed.value}))}catch(e){}});
+for(const t of ['paste','drop','dragover'])ed.addEventListener(t,e=>{e.preventDefault();if(t==='paste'){pastes++;dirty=true;stat('Pasting is turned off for this exam.',true)}});
+ed.addEventListener('beforeinput',e=>{if(/insertFromPaste|insertFromDrop|insertFromYank/.test(e.inputType))e.preventDefault()});
+window.addEventListener('blur',()=>{if(started&&!done){blurs++;dirty=true}});
+init();
+</script></body></html>
